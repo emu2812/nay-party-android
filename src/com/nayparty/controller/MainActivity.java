@@ -222,6 +222,8 @@ public class MainActivity extends Activity {
     // server stays authoritative — setAim echoes come back in the view
     // and re-sync these whenever no stepper is being held).
     private int aimAngle = 45, aimPower = 60, aimFace = 1;
+    private String aimWeapon = "std";
+    private final HashMap<String, Button> wpnBtns = new HashMap<String, Button>();
     private long aimForEndsAt = -1;     // endsAt of the aim phase the locals belong to
     private int aimHoldCount = 0;       // steppers currently held (blocks readout re-sync)
     private int aimGen = 0;             // bumped off the can-goc screen: kills repeat loops
@@ -1786,6 +1788,8 @@ public class MainActivity extends Activity {
                 aimPower = jInt(mc, "power", aimPower);
                 int f = jInt(mc, "face", 0);
                 if (f != 0) aimFace = f;
+                String wsel = jStr(g, "myWeapon", "");
+                if (!wsel.isEmpty() && !wsel.equals(aimWeapon)) { aimWeapon = wsel; styleWeaponBtns(); }
                 refreshAimReadouts();
             }
         }
@@ -3134,10 +3138,10 @@ public class MainActivity extends Activity {
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        c.addView(padCluster("A\nĐẨY", "B\nLướt", 17, null), pr);
+        c.addView(padCluster(gid.equals("ne-dan") ? "A\nNHẢY" : "A\nĐẨY", "B\nLướt", 17, null), pr);
 
         addHint(c, gid.equals("ne-dan")
-            ? "A: ĐẨY · B: LƯỚT · Né hết đạn bay tới"
+            ? "A: NHẢY qua tia đỏ thấp · B: LƯỚT · Tia tím cao thì đứng yên"
             : "A: ĐẨY · B: LƯỚT · Đẩy đối thủ rơi sàn");
         return c;
     }
@@ -3579,7 +3583,17 @@ public class MainActivity extends Activity {
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        c.addView(padCluster(aLabel, "B\nLướt", abSp, null), pr);
+        // Button audit (Round 41): Đặt Bom has NO dash in the engine
+        // — a B button there was dead, so the bomber gets A alone.
+        // Thủ Thành builds/upgrades turrets with X on a build pad —
+        // the button must exist or the feature is unreachable here.
+        if (gid.equals("dat-bom")) {
+            c.addView(padCluster(aLabel, null, abSp, null), pr);
+        } else if (gid.equals("thu-thanh")) {
+            c.addView(padCluster(aLabel, "B\nLướt", "X\nXÂY THÁP", null, abSp, null), pr);
+        } else {
+            c.addView(padCluster(aLabel, "B\nLướt", abSp, null), pr);
+        }
         addHint(c, hint);
         c.addView(timerLine("sec"), matchWrap(2));
         return c;
@@ -3795,7 +3809,10 @@ public class MainActivity extends Activity {
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        c.addView(padCluster("A\nĐẨY", "B\nLướt", 17, dim), pr);
+        // Chung Một Thân reads ONLY directions — no A/B buttons at
+        // all (the web pad dropped them in Round 39; the APK kept
+        // two dead buttons until this audit).
+        c.addView(padCluster(null, null, 17, dim), pr);
         addHint(c, "Lái bóng chạm sao ⭐ · Né đạn!");
         c.addView(timerLine("sec"), matchWrap(2));
         return c;
@@ -3822,8 +3839,8 @@ public class MainActivity extends Activity {
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        c.addView(padCluster("A\nĐẨY", "B\nLướt", 17, null), pr);
-        addHint(c, "Hai người cùng đẩy một hướng mới đi!");
+        c.addView(padCluster("A\nĐẨY", "B\nLướt", "X\nĐẶT LẠI", null, 12, null), pr);
+        addHint(c, "Hai người cùng đẩy một hướng mới đi! Thùng kẹt góc: cả đội giữ X đặt lại");
         c.addView(timerLine("sec"), matchWrap(2));
         return c;
     }
@@ -5539,6 +5556,17 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void styleWeaponBtns() {
+        for (String kind : wpnBtns.keySet()) {
+            Button b = wpnBtns.get(kind);
+            if (b == null) continue;
+            boolean sel = kind.equals(aimWeapon);
+            b.setBackground(roundRect(sel ? Color.parseColor("#FFC93D") : C_PANEL2,
+                sel ? Color.parseColor("#FFC93D") : C_TEXT, 22));
+            b.setTextColor(sel ? Color.parseColor("#4A2503") : Color.WHITE);
+        }
+    }
+
     /** Fire: one A pulse on the pad channel (rising edge fires). */
     private void fireCannon() {
         if (padState[B_A]) return;
@@ -5655,6 +5683,41 @@ public class MainActivity extends Activity {
         reads.addView(tvAimFace, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         c.addView(reads, matchWrap(8));
         refreshAimReadouts();
+
+        // Weapon hand (Round 41): five kinds with counts from the
+        // view; the pick rides the setWeapon action and the local
+        // highlight re-syncs from the authoritative view.
+        aimWeapon = jStr(g, "myWeapon", "std");
+        JSONObject ammo = jObj(g, "myAmmo");
+        String[][] wpns = { { "std", "🔘 Thường" }, { "cluster", "✳️ Chùm" }, { "dig", "⛏️ Đào" }, { "dirt", "🧱 Đất" }, { "mega", "☄️ KHỦNG" } };
+        LinearLayout wrow = new LinearLayout(this);
+        wrow.setOrientation(LinearLayout.HORIZONTAL);
+        wrow.setGravity(Gravity.CENTER);
+        wpnBtns.clear();
+        for (int wi = 0; wi < wpns.length; wi++) {
+            final String kind = wpns[wi][0];
+            int left = kind.equals("std") ? -1 : (ammo == null ? 0 : jInt(ammo, kind, 0));
+            Button wb = bigButton(wpns[wi][1] + (left < 0 ? "" : " ×" + left), C_PANEL2, C_TEXT, 12);
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+            if (wi > 0) wp.leftMargin = dp(6);
+            wrow.addView(wb, wp);
+            wpnBtns.put(kind, wb);
+            if (left == 0) { wb.setEnabled(false); wb.setAlpha(0.4f); }
+            else {
+                wb.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View vw) {
+                        aimWeapon = kind;
+                        styleWeaponBtns();
+                        JSONObject b = actionBody("setWeapon");
+                        try { b.put("weapon", kind); } catch (Exception ignored) { }
+                        sendAction(b, false);
+                        vibrate(15);
+                    }
+                });
+            }
+        }
+        c.addView(wrow, matchWrap(8));
+        styleWeaponBtns();
 
         String[][] steppers = {
             { "− GÓC", "0", "-1" }, { "GÓC +", "0", "1" },
