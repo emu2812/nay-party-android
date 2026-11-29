@@ -187,6 +187,7 @@ public class MainActivity extends Activity {
     private TextView tvMineValue;       // cuop-sao banked / crown hold / splat cells / box deliveries / shared checks
     private TextView tvHearts;          // chung-mot-than team hearts
     private TextView tvDefendLine;      // thu-thanh crystal HP + team kills (updated in place)
+    private TextView tvFlyLine;         // dua-may-bay gates + boost (updated in place)
     private TextView tvDmg;             // nguoi-que my damage % (updated in place)
     private TextView tvTempleLine;      // den-lua-nuoc gems + team hearts (updated in place)
     private TextView tvScoreLine;       // da-bong scoreboard (updated in place)
@@ -1730,6 +1731,9 @@ public class MainActivity extends Activity {
         if (gid.equals("den-lua-nuoc") && tvTempleLine != null) {
             tvTempleLine.setText(templeLineText(g));
         }
+        if (gid.equals("dua-may-bay") && tvFlyLine != null) {
+            tvFlyLine.setText(flyLineText(g));
+        }
         if (gid.equals("thu-thanh") && tvDefendLine != null) {
             JSONObject crystal = jObj(g, "crystal");
             int hp = crystal == null ? 10 : jInt(crystal, "hp", 10);
@@ -2508,6 +2512,7 @@ public class MainActivity extends Activity {
         else if (gid.equals("ma-soi")) inner = maSoi(v, g);
         else if (gid.equals("ca-ngua")) inner = caNgua(v, g);
         else if (gid.equals("da-bong")) inner = soccerPad(v, g);
+        else if (gid.equals("dua-may-bay")) inner = flyPad(v, g);
         else if (gid.equals("ech-op")) inner = frogPad(v, g);
         else if (gid.equals("can-goc")) inner = cannonAim(v, g);
         else if (gid.equals("tien-len")) inner = tienLen(v, g);
@@ -3594,7 +3599,7 @@ public class MainActivity extends Activity {
             tvDefendLine = line;
             c.addView(line, matchWrap(6));
             aLabel = "A\nBẮN";
-            hint = "Bắn slime trước khi chúng chạm pha lê";
+            hint = "Bắn slime trước khi chúng chạm pha lê · X: xây tháp · Giữ Y + hướng: ngắm";
         } else {
             LinearLayout livesRow = new LinearLayout(this);
             livesRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -3607,25 +3612,28 @@ public class MainActivity extends Activity {
             if (gid.equals("dat-bom")) {
                 aLabel = "A\nĐẶT BOM";
                 abSp = 13;
-                hint = "Đặt bom xong chạy ngay — nổ chữ thập!";
+                hint = "Đặt bom xong chạy ngay — nổ chữ thập! · B: lướt né";
             } else {
                 aLabel = "A\nBẮN";
-                hint = "A: BẮN · Núp sau thùng chắn";
+                hint = "A: BẮN · Giữ Y + hướng: ngắm tại chỗ · Núp sau thùng chắn";
             }
         }
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        // Button audit (Round 41): Đặt Bom has NO dash in the engine
-        // — a B button there was dead, so the bomber gets A alone.
+        // Round 46: Đặt Bom DOES dash — measured on the engine (walk
+        // step 0.17/tick; a B edge gives 0.50/tick for 4 ticks). The
+        // Round 41 note claiming no dash was wrong; bomber gets B.
         // Thủ Thành builds/upgrades turrets with X on a build pad —
         // the button must exist or the feature is unreachable here.
+        // Xe Tăng + Thủ Thành aim by holding Y + a direction (engine
+        // proven Round 44), so both pads get a Y button too.
         if (gid.equals("dat-bom")) {
-            c.addView(padCluster(aLabel, null, abSp, null), pr);
+            c.addView(padCluster(aLabel, "B\nLƯỚT", abSp, null), pr);
         } else if (gid.equals("thu-thanh")) {
-            c.addView(padCluster(aLabel, "B\nLướt", "X\nXÂY THÁP", null, abSp, null), pr);
+            c.addView(padCluster(aLabel, "B\nLướt", "X\nXÂY THÁP", "Y\nNGẮM", abSp, null), pr);
         } else {
-            c.addView(padCluster(aLabel, "B\nLướt", abSp, null), pr);
+            c.addView(padCluster(aLabel, "B\nLướt", null, "Y\nNGẮM", abSp, null), pr);
         }
         addHint(c, hint);
         c.addView(timerLine("sec"), matchWrap(2));
@@ -5433,7 +5441,59 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
         c.addView(padCluster("A\nSÚT", "B\nLƯỚT", null, "Y\nNHẢY", 13, null, true), pr);
-        addHint(c, "A: SÚT · B: LƯỚT · Y/▲: NHẢY · Đưa bóng vào gôn đối thủ!");
+        // Round 46: the kick reads the held up/down bits (lob / low
+        // drive, engine-proven) but this pad only had left/right —
+        // add two holdable arrow buttons under the cluster.
+        LinearLayout udRow = new LinearLayout(this);
+        udRow.setOrientation(LinearLayout.HORIZONTAL);
+        udRow.setGravity(Gravity.CENTER);
+        PadButton uBtn = new PadButton(B_U, "\u25B2\nBỔNG", Color.parseColor("#2B3A55"), Color.parseColor("#4FA8E8"), 999, 12);
+        PadButton dBtn = new PadButton(B_D, "\u25BC\nSỆT", Color.parseColor("#2B3A55"), Color.parseColor("#4FA8E8"), 999, 12);
+        LinearLayout.LayoutParams ub = new LinearLayout.LayoutParams(dp(62), dp(62));
+        ub.rightMargin = dp(14);
+        udRow.addView(uBtn, ub);
+        udRow.addView(dBtn, new LinearLayout.LayoutParams(dp(62), dp(62)));
+        c.addView(udRow, matchWrap(4));
+        addHint(c, "A: SÚT (giữ ▲ = bổng, ▼ = sệt) · B: LƯỚT · Y: NHẢY · Đưa bóng vào gôn đối thủ!");
+        c.addView(timerLine("sec"), matchWrap(2));
+        return c;
+    }
+
+    // ---------- Đua Máy Bay ----------
+    // Round 46: gameScreen had NO branch for this game — APK players
+    // got a bare "Đang chơi" card and could not steer, boost or brake
+    // at all, though the engine reads the full pad and both web
+    // surfaces have complete pads. Mirrors the web phone pad.
+    private String flyLineText(JSONObject g) {
+        JSONObject blobs = jObj(g, "blobs");
+        JSONObject my = blobs == null ? null : jObj(blobs, String.valueOf(sSeat));
+        if (my == null) return "";
+        int fin = jInt(my, "fin", 0);
+        if (fin > 0) return "🏁 Về đích thứ " + fin + "!";
+        return "🚪 Cổng: " + jInt(my, "gates", 0) + "/10 · ⚡ Tăng tốc: " + jInt(my, "boost", 0);
+    }
+    private LinearLayout flyPad(JSONObject v, JSONObject g) {
+        clearPad(true); // a rebuilt screen must never inherit a stuck "held" bit
+        LinearLayout c = col();
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        if (!jStr(g, "phase", "").equals("fly")) {
+            c.addView(centerText("Đợi vào sân…", 18, C_MUTED, false), matchWrap(30));
+            return c;
+        }
+        JSONObject blobs = jObj(g, "blobs");
+        JSONObject my = blobs == null ? null : jObj(blobs, String.valueOf(sSeat));
+        if (my == null) {
+            c.addView(centerText("Đang vào sân…", 18, C_MUTED, false), matchWrap(30));
+            return c;
+        }
+        TextView line = centerText(flyLineText(g), 19, C_TEXT, true);
+        tvFlyLine = line;
+        c.addView(line, matchWrap(6));
+        addFlex(c);
+        LinearLayout.LayoutParams pr = matchWrap(4);
+        pr.gravity = Gravity.CENTER_HORIZONTAL;
+        c.addView(padCluster("A\nTĂNG TỐC", "B\nPHANH", 13, null), pr);
+        addHint(c, "Giữ hướng để lái (máy bay có quán tính!) · A: tăng tốc · B: phanh cua · Né mây giông!");
         c.addView(timerLine("sec"), matchWrap(2));
         return c;
     }
