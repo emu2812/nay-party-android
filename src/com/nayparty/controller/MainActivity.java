@@ -5471,7 +5471,7 @@ public class MainActivity extends Activity {
         c.setGravity(Gravity.CENTER_HORIZONTAL);
         c.addView(centerText("♟️ Cờ Vua chơi trên trình duyệt", 20, C_TEXT, true), matchWrap(26));
         String roomCode = jStr(v, "code", "");
-        c.addView(centerText("Mở trình duyệt trên điện thoại này," + NL + "vào link Nảy Party rồi nhập mã phòng " + roomCode + NL + "bằng đúng tên của bạn — bàn cờ hiện ở đó." + NL + "Màn hình lớn cũng hiện bàn cờ.", 16, C_MUTED, false), matchWrap(18));
+        c.addView(centerText("Mở trình duyệt trên điện thoại này,\nvào link Nảy Party rồi nhập mã phòng " + roomCode + NL + "bằng đúng tên của bạn — bàn cờ hiện ở đó.\nMàn hình lớn cũng hiện bàn cờ.", 16, C_MUTED, false), matchWrap(18));
         int turnSeat = jInt(g, "turn", 0);
         if (turnSeat > 0) {
             String tName = "";
