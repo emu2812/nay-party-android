@@ -3343,12 +3343,39 @@ public class MainActivity extends Activity {
      * Chung Một Thân, where only the directions a player owns are
      * live (the server filters the rest anyway).
      */
+    /** Side-view games move on one axis: two big left/right buttons
+     *  beat the round disc there (no accidental up/down). Occupies the
+     *  same square footprint the disc would have taken. */
+    private LinearLayout buildLRPair(int sz) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        int btn = sz / 2 - dp(6);
+        PadButton l = new PadButton(B_L, "\u25C0", Color.parseColor("#2B3A55"), Color.parseColor("#4FA8E8"), 999, 30);
+        PadButton r = new PadButton(B_R, "\u25B6", Color.parseColor("#2B3A55"), Color.parseColor("#4FA8E8"), 999, 30);
+        row.addView(l, new LinearLayout.LayoutParams(btn, btn));
+        View gap = new View(this);
+        row.addView(gap, new LinearLayout.LayoutParams(dp(12), 1));
+        row.addView(r, new LinearLayout.LayoutParams(btn, btn));
+        return row;
+    }
+
     private LinearLayout padCluster(String aLabel, String bLabel, float abSp, HashSet<String> dimDirs) {
         return padCluster(aLabel, bLabel, null, null, abSp, dimDirs);
     }
 
     private LinearLayout padCluster(String aLabel, String bLabel, String xLabel, String yLabel,
                                     float abSp, HashSet<String> dimDirs) {
+        return padClusterX(aLabel, bLabel, xLabel, yLabel, abSp, dimDirs, false);
+    }
+
+    private LinearLayout padCluster(String aLabel, String bLabel, String xLabel, String yLabel,
+                                    float abSp, HashSet<String> dimDirs, boolean lrMove) {
+        return padClusterX(aLabel, bLabel, xLabel, yLabel, abSp, dimDirs, lrMove);
+    }
+
+    private LinearLayout padClusterX(String aLabel, String bLabel, String xLabel, String yLabel,
+                                    float abSp, HashSet<String> dimDirs, boolean lrMove) {
         // The per-game action-button spec, in slot order A, B, X, Y.
         int[] specBit = { B_A, B_B, B_X, B_Y };
         String[] specLabel = { aLabel, bLabel, xLabel, yLabel };
@@ -3375,7 +3402,13 @@ public class MainActivity extends Activity {
         LinearLayout padRow = new LinearLayout(this);
         padRow.setOrientation(LinearLayout.HORIZONTAL);
         padRow.setGravity(Gravity.CENTER);
-        DiscPad disc = new DiscPad(dimDirs);
+        View disc;
+        if (lrMove) {
+            int msz = (n >= 3) ? computeDiaGeom().disc : computePadGeom().disc;
+            disc = buildLRPair(msz);
+        } else {
+            disc = new DiscPad(dimDirs);
+        }
         if (n >= 3) {
             DiaGeom dg = computeDiaGeom();
             padRow.addView(disc, new LinearLayout.LayoutParams(dg.disc, dg.disc));
@@ -3641,7 +3674,7 @@ public class MainActivity extends Activity {
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        c.addView(padCluster("A\nĐÁNH", "B\nLƯỚT", "X\nĐÁNH MẠNH", "Y\nNHẢY", 17, null), pr);
+        c.addView(padCluster("A\nĐÁNH", "B\nLƯỚT", "X\nĐÁNH MẠNH", "Y\nNHẢY", 17, null, true), pr);
         addHint(c, "A ĐÁNH · X ĐÁNH MẠNH · B LƯỚT · Y NHẢY · % càng cao càng dễ bị đánh văng");
         c.addView(timerLine("sec"), matchWrap(2));
         return c;
@@ -3677,7 +3710,7 @@ public class MainActivity extends Activity {
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        c.addView(padCluster("A\nNHẢY", null, null, "Y\nNHẢY", 17, null), pr);
+        c.addView(padCluster("A\nNHẢY", null, null, null, 17, null, true), pr);
         addHint(c, fire
             ? "Nhặt ngọc lửa 🔥 · Tránh xa hồ nước!"
             : "Nhặt ngọc nước 💧 · Tránh xa hồ lửa!");
@@ -3839,7 +3872,7 @@ public class MainActivity extends Activity {
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        c.addView(padCluster("A\nĐẨY", "B\nLướt", "X\nĐẶT LẠI", null, 12, null), pr);
+        c.addView(padCluster("A\nĐẨY MẠNH", "B\nLướt", "X\nĐẶT LẠI", null, 12, null), pr);
         addHint(c, "Hai người cùng đẩy một hướng mới đi! Thùng kẹt góc: cả đội giữ X đặt lại");
         c.addView(timerLine("sec"), matchWrap(2));
         return c;
@@ -5399,7 +5432,7 @@ public class MainActivity extends Activity {
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        c.addView(padCluster("A\nSÚT", "B\nLƯỚT", null, "Y\nNHẢY", 13, null), pr);
+        c.addView(padCluster("A\nSÚT", "B\nLƯỚT", null, "Y\nNHẢY", 13, null, true), pr);
         addHint(c, "A: SÚT · B: LƯỚT · Y/▲: NHẢY · Đưa bóng vào gôn đối thủ!");
         c.addView(timerLine("sec"), matchWrap(2));
         return c;
@@ -5461,7 +5494,7 @@ public class MainActivity extends Activity {
         addFlex(c);
         LinearLayout.LayoutParams pr = matchWrap(4);
         pr.gravity = Gravity.CENTER_HORIZONTAL;
-        c.addView(padCluster("A\nNHẢY", "B\nNUỐT / NHẢ", "X\nNUỐT / NHẢ", "Y\nNHẢY", 12, null), pr);
+        c.addView(padCluster("A\nNHẢY", "B\nNUỐT / NHẢ", null, null, 12, null, true), pr);
         addHint(c, "Cạnh đồng đội bấm NUỐT/NHẢ để nuốt · Đang vác bấm lại để nhả ra");
         c.addView(timerLine("sec"), matchWrap(2));
         return c;
