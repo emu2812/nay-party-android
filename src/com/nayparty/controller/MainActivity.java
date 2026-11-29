@@ -2516,6 +2516,7 @@ public class MainActivity extends Activity {
         else if (gid.equals("ech-op")) inner = frogPad(v, g);
         else if (gid.equals("can-goc")) inner = cannonAim(v, g);
         else if (gid.equals("tien-len")) inner = tienLen(v, g);
+        else if (gid.equals("co-vua")) inner = chessInfo(v, g);
         else {
             inner = col();
             inner.addView(centerText("Đang chơi: " + jStr(g, "name", ""), 18, C_TEXT, true));
@@ -5456,6 +5457,31 @@ public class MainActivity extends Activity {
         c.addView(udRow, matchWrap(4));
         addHint(c, "A: SÚT (giữ ▲ = bổng, ▼ = sệt) · B: LƯỚT · Y: NHẢY · Đưa bóng vào gôn đối thủ!");
         c.addView(timerLine("sec"), matchWrap(2));
+        return c;
+    }
+
+    // ---------- Cờ Vua ----------
+    // Round 49: chess is played on the phone BROWSER board by design
+    // (the APK has no board surface) — but gameScreen had no branch,
+    // so APK players got a bare "Đang chơi" card with no hint where
+    // the board lives. Say it plainly, with the live turn state.
+    private LinearLayout chessInfo(JSONObject v, JSONObject g) {
+        clearPad(false);
+        LinearLayout c = col();
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        c.addView(centerText("♟️ Cờ Vua chơi trên trình duyệt", 20, C_TEXT, true), matchWrap(26));
+        String roomCode = jStr(v, "code", "");
+        c.addView(centerText("Mở trình duyệt trên điện thoại này," + NL + "vào link Nảy Party rồi nhập mã phòng " + roomCode + NL + "bằng đúng tên của bạn — bàn cờ hiện ở đó." + NL + "Màn hình lớn cũng hiện bàn cờ.", 16, C_MUTED, false), matchWrap(18));
+        int turnSeat = jInt(g, "turn", 0);
+        if (turnSeat > 0) {
+            String tName = "";
+            JSONArray ps = jArr(v, "players");
+            if (ps != null) for (int i = 0; i < ps.length(); i++) {
+                JSONObject pl = ps.optJSONObject(i);
+                if (pl != null && jInt(pl, "seat", -1) == turnSeat) tName = jStr(pl, "name", "");
+            }
+            c.addView(centerText("Lượt đi: " + (tName.length() > 0 ? tName : ("Ghế " + turnSeat)) + (turnSeat == sSeat ? " — là BẠN, đi trên trình duyệt" : ""), 17, C_TEXT, true), matchWrap(14));
+        }
         return c;
     }
 
