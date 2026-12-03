@@ -854,6 +854,14 @@ public class MainActivity extends Activity {
     private final Object padSlotLock = new Object();
     private JSONObject pendingPad = null;
     private boolean padDrainScheduled = false;
+    // Round 59: bits seen HIGH in any snapshot that has not been sent
+    // yet. Latest-wins coalescing alone eats rapid taps whole: a press
+    // and its release inside one HTTP round trip collapse into the
+    // release, and the server never sees the press. The drain sends
+    // the merged press state (pending bits OR these edges) first and
+    // the true final state right after, so the server's edge latch
+    // always registers the tap.
+    private final boolean[] pendingEdge = new boolean[8];
 
     private void sendPadSnapshot(final JSONObject pad) {
         // A pad change is a user action: it ends a "bye" suppression.
@@ -864,11 +872,14 @@ public class MainActivity extends Activity {
             // Drop anything still queued for HTTP: those snapshots predate
             // the socket, and the connect sync (plus this frame) already
             // carries newer state.
-            synchronized (padSlotLock) { pendingPad = null; }
+            synchronized (padSlotLock) { pendingPad = null; for (int i = 0; i < pendingEdge.length; i++) pendingEdge[i] = false; }
             wsSendText(padFrame(pad).toString());
             return;
         }
         synchronized (padSlotLock) {
+            for (int i = 0; i < PAD_KEYS.length; i++) {
+                if (pad.optBoolean(PAD_KEYS[i], false)) pendingEdge[i] = true;
+            }
             pendingPad = pad;
             if (padDrainScheduled) return;
             padDrainScheduled = true;
@@ -878,10 +889,13 @@ public class MainActivity extends Activity {
                 @Override public void run() {
                     for (;;) {
                         JSONObject p;
+                        boolean[] edges;
                         synchronized (padSlotLock) {
                             p = pendingPad;
                             pendingPad = null;
                             if (p == null) { padDrainScheduled = false; return; }
+                            edges = pendingEdge.clone();
+                            for (int i = 0; i < pendingEdge.length; i++) pendingEdge[i] = false;
                         }
                         // The socket came up while this snapshot waited:
                         // it is stale by construction (the connect sync
@@ -889,6 +903,28 @@ public class MainActivity extends Activity {
                         // it instead of letting HTTP overwrite the pad.
                         // A stale socket does not count: post it instead.
                         if (wsUsable()) continue;
+                        // Edge preservation: if any bit was pressed in
+                        // a snapshot that coalescing skipped, deliver
+                        // the merged press state first, then the true
+                        // final state, so the press registers before
+                        // its release lands.
+                        JSONObject merged = null;
+                        try {
+                            for (int i = 0; i < PAD_KEYS.length; i++) {
+                                if (edges[i] && !p.optBoolean(PAD_KEYS[i], false)) {
+                                    if (merged == null) merged = new JSONObject(p.toString());
+                                    merged.put(PAD_KEYS[i], true);
+                                }
+                            }
+                        } catch (Exception ignored) { }
+                        if (merged != null) {
+                            postPadSync(merged);
+                            // Newer state may have landed during the
+                            // merged post; only send this final state
+                            // if the slot is still empty, otherwise
+                            // the loop's next pass sends the newer one.
+                            synchronized (padSlotLock) { if (pendingPad != null) continue; }
+                        }
                         postPadSync(p);
                     }
                 }
