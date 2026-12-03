@@ -2995,6 +2995,7 @@ public class MainActivity extends Activity {
     private class DiscPad extends View {
         private final HashSet<String> dim;
         private int activePointer = -1;
+        private float knobX = 0f, knobY = 0f;
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint segPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3032,15 +3033,24 @@ public class MainActivity extends Activity {
             float sr = r - rimW;
             segOval.set(cx - sr, cy - sr, cx + sr, cy + sr);
             segPaint.setColor(Color.parseColor("#6DB6F2"));
-            if (padState[B_R]) canvas.drawArc(segOval, -45, 90, true, segPaint);
-            if (padState[B_D]) canvas.drawArc(segOval, 45, 90, true, segPaint);
-            if (padState[B_L]) canvas.drawArc(segOval, 135, 90, true, segPaint);
-            if (padState[B_U]) canvas.drawArc(segOval, 225, 90, true, segPaint);
+            // 360-degree disc: ONE wedge for the active 45-degree
+            // sector (centres E0 SE45 S90 SW135 W180 NW225 N270
+            // NE315 in drawArc degrees; start = centre - 22.5).
+            float secC = -1;
+            if (padState[B_R] && padState[B_D]) secC = 45;
+            else if (padState[B_L] && padState[B_D]) secC = 135;
+            else if (padState[B_L] && padState[B_U]) secC = 225;
+            else if (padState[B_R] && padState[B_U]) secC = 315;
+            else if (padState[B_R]) secC = 0;
+            else if (padState[B_D]) secC = 90;
+            else if (padState[B_L]) secC = 180;
+            else if (padState[B_U]) secC = 270;
+            if (secC >= 0) canvas.drawArc(segOval, secC - 22.5f, 45, true, segPaint);
             // Separators along the diagonals, hub edge to rim.
             float hubR = r * 0.30f;
             linePaint.setStrokeWidth(Math.max(1.5f, dp(2)));
-            for (int i = 0; i < 4; i++) {
-                double ang = Math.PI / 4 + i * Math.PI / 2;
+            for (int i = 0; i < 8; i++) {
+                double ang = Math.PI / 8 + i * Math.PI / 4;
                 canvas.drawLine(
                     cx + (float) Math.cos(ang) * hubR, cy + (float) Math.sin(ang) * hubR,
                     cx + (float) Math.cos(ang) * sr, cy + (float) Math.sin(ang) * sr, linePaint);
@@ -3050,6 +3060,10 @@ public class MainActivity extends Activity {
             canvas.drawCircle(cx, cy, hubR, hubPaint);
             ringPaint.setStrokeWidth(Math.max(1.5f, dp(1.5f)));
             canvas.drawCircle(cx, cy, hubR, ringPaint);
+            // Knob: rides the thumb, centred when idle.
+            hubPaint.setColor(Color.parseColor("#40619A"));
+            canvas.drawCircle(cx + knobX, cy + knobY, hubR * 0.92f, hubPaint);
+            canvas.drawCircle(cx + knobX, cy + knobY, hubR * 0.92f, ringPaint);
             // Coloured outer rim.
             ringPaint.setStrokeWidth(rimW);
             canvas.drawCircle(cx, cy, r - rimW / 2f, ringPaint);
@@ -3093,13 +3107,17 @@ public class MainActivity extends Activity {
             if (a == MotionEvent.ACTION_POINTER_UP) {
                 if (ev.getPointerId(ev.getActionIndex()) == activePointer) {
                     activePointer = -1;
+                    knobX = 0f; knobY = 0f;
                     setDirs(false, false, false, false);
+                    invalidate();
                 }
                 return true;
             }
             if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                 activePointer = -1;
+                knobX = 0f; knobY = 0f;
                 setDirs(false, false, false, false);
+                invalidate();
                 return true;
             }
             return true;
@@ -3113,14 +3131,21 @@ public class MainActivity extends Activity {
             float dy = ev.getY(idx) - h / 2f;
             double dist = Math.hypot(dx, dy);
             boolean u = false, d = false, l = false, rr = false;
+            double ang = Math.atan2(dy, dx);
+            float kk = (float) Math.min(dist, 0.45 * r);
+            knobX = (float) Math.cos(ang) * kk;
+            knobY = (float) Math.sin(ang) * kk;
             if (dist >= 0.18 * r && dist <= 1.3 * r) {
-                float th = 0.25f * r;
-                rr = dx > th;
-                l = dx < -th;
-                d = dy > th;
-                u = dy < -th;
+                double deg = Math.toDegrees(ang);
+                if (deg < 0) deg += 360;
+                int sec = (int) Math.round(deg / 45.0) % 8;
+                rr = sec == 0 || sec == 1 || sec == 7;
+                d = sec == 1 || sec == 2 || sec == 3;
+                l = sec == 3 || sec == 4 || sec == 5;
+                u = sec == 5 || sec == 6 || sec == 7;
             }
             setDirs(u, d, l, rr);
+            invalidate();
         }
 
         /** Same write path as PadButton.syncBit: padState, then onPadChanged. */
@@ -3445,12 +3470,9 @@ public class MainActivity extends Activity {
         padRow.setOrientation(LinearLayout.HORIZONTAL);
         padRow.setGravity(Gravity.CENTER);
         View disc;
-        if (lrMove) {
-            int msz = (n >= 3) ? computeDiaGeom().disc : computePadGeom().disc;
-            disc = buildLRPair(msz);
-        } else {
-            disc = new DiscPad(dimDirs);
-        }
+        // Every movement game uses the 360 disc now — the
+        // left/right button pair is retired, same as the web pad.
+        disc = new DiscPad(dimDirs);
         if (n >= 3) {
             DiaGeom dg = computeDiaGeom();
             padRow.addView(disc, new LinearLayout.LayoutParams(dg.disc, dg.disc));
