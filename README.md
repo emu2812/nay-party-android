@@ -59,10 +59,32 @@ không qua webview, chạm là ăn ngay ở tầng hệ điều hành.
 ## Build
 
 Không dùng Gradle. GitHub Actions dùng thẳng bộ Android SDK build-tools có
-sẵn trên runner (aapt2 → javac → d8 → zipalign → apksigner với debug key tạo
-tại chỗ) — xem `.github/workflows/build.yml`. APK debug nằm trong artifact
+sẵn trên runner (aapt2 → javac → d8 → zipalign → apksigner) — xem
+`.github/workflows/build.yml`. APK nằm trong artifact
 `nay-party-controller-apk` của mỗi lần chạy workflow, file
 `nay-party-controller.apk`.
+
+## Ký ổn định + cập nhật trong app (từ v2.8)
+
+- **Khoá ký cố định:** APK được ký bằng MỘT keystore PKCS12 (alias
+  `nayparty`, hạn 30 năm) lưu duy nhất dưới dạng GitHub Actions secrets
+  `KEYSTORE_B64` + `KEYSTORE_PASS` của repo này — không commit keystore,
+  không lưu ở nơi nào khác. Workflow ký bằng khoá này khi secrets tồn tại
+  (thiếu secrets mới rơi về debug key tạm thời). Nhờ vậy từ v2.8 trở đi
+  mọi bản mới cài ĐÈ dạng cập nhật, không phải gỡ app. Riêng bước chuyển
+  v2.7 → v2.8 vẫn phải gỡ-cài một lần cuối vì đổi khoá ký.
+- **Nút ⬆ Update trong app:** khi mở app, app tự tải
+  `https://raw.githubusercontent.com/emu2812/nay-party-android/main/apk-version.json`
+  (`{versionCode, versionName, url}`). Nút Update trên màn hình vào phòng
+  hiện "Có bản mới …" khi bản ở repo mới hơn; bấm vào sẽ tải APK bằng
+  DownloadManager rồi mở trình cài đặt của Android (qua `ApkFileProvider`
+  — ContentProvider nội bộ phục vụ đúng file APK đã tải). Lần đầu, Android
+  yêu cầu cho phép "cài ứng dụng không rõ nguồn gốc" cho app — app tự mở
+  đúng màn hình cài đặt đó.
+- **Workflow phát hành:** mỗi lần build xong, job tự tạo/cập nhật GitHub
+  Release của tag phiên bản (ví dụ `v2.8`) kèm file APK, rồi viết lại
+  `apk-version.json` trỏ vào asset của release đó và commit ngược về repo
+  (commit mang `[skip ci]` để không chạy lại vòng build).
 
 - Package: `com.nayparty.controller`
 - minSdk 24 · targetSdk 34

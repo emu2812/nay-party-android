@@ -1,6 +1,19 @@
 package com.nayparty.controller;
 
 import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.Settings;
+import android.view.Surface;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
@@ -219,6 +232,27 @@ public class MainActivity extends Activity {
     // gamepad state
     private final boolean[] padState = new boolean[8];
 
+    // ---- tilt-to-move (v2.8) ----
+    private SensorManager tiltSm = null;
+    private Sensor tiltSensor = null;
+    private boolean tiltOn = false;
+    private boolean tiltListening = false;
+    private boolean tiltCalSet = false;
+    private float tiltP0x = 0, tiltP0y = 0;
+    private int tiltRotation = -1;
+    private boolean tiltTouchHold = false;
+    private DiscPad tiltDisc = null;
+    private Button joinTiltBtn = null;
+    private Button padTiltBtn = null;
+
+    // ---- in-app update (v2.8) ----
+    private int remoteVersionCode = -1;
+    private String remoteVersionName = "";
+    private String remoteApkUrl = "";
+    private Button updBtn = null;
+    private long updateDownloadId = -1;
+    private BroadcastReceiver updateDlReceiver = null;
+
     // can-goc aim state: local stepper values while it is my turn (the
     // server stays authoritative — setAim echoes come back in the view
     // and re-sync these whenever no stepper is being held).
@@ -272,6 +306,17 @@ public class MainActivity extends Activity {
         }
         startTimerLoop();
         startRowLoop();
+        // v2.8: restore the tilt choice and silently look for an app update.
+        if (prefs.getBoolean("tilt", false)) setTilt(true);
+        updateDlReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context ctx, Intent intent) {
+                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                if (id == updateDownloadId && id >= 0) installDownloadedApk();
+            }
+        };
+        try { registerReceiver(updateDlReceiver, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)); }
+        catch (Exception ignored) { }
+        checkUpdate(false);
     }
 
     private void stopPolling() {
@@ -288,6 +333,7 @@ public class MainActivity extends Activity {
         touchDepth = 0;
         // Never leave a pad bit stuck "held" on the server.
         clearPad(true);
+        if (tiltOn) tiltUnlisten();
         // Stop polling while backgrounded; onResume restarts it.
         stopPolling();
         // Same for the socket: close it while backgrounded (wsSuspended
@@ -300,6 +346,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         wsSuspended = false;
+        if (tiltOn) tiltListen();
         if (inRoom && !destroyed) {
             startPolling();
             wsEnsure();
@@ -313,6 +360,11 @@ public class MainActivity extends Activity {
         stopPolling();
         wsWanted = false;
         wsCloseNow();
+        tiltUnlisten();
+        if (updateDlReceiver != null) {
+            try { unregisterReceiver(updateDlReceiver); } catch (Exception ignored) { }
+            updateDlReceiver = null;
+        }
         padExec.shutdownNow();
         actExec.shutdownNow();
         pollExec.shutdownNow();
@@ -2042,6 +2094,237 @@ public class MainActivity extends Activity {
         if (tvRowSplash != null) tvRowSplash.setText(String.valueOf(jInt(g, "mySplash", 0)));
     }
 
+
+    // ================== tilt-to-move + in-app update (v2.8) ==================
+
+    private String tiltLabelText() {
+        return "📐 Nghiêng máy: " + (tiltOn ? "Bật" : "Tắt");
+    }
+
+    private boolean tiltSupported() {
+        if (tiltSm == null) tiltSm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        if (tiltSm == null) return false;
+        if (tiltSensor == null) tiltSensor = tiltSm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        return tiltSensor != null;
+    }
+
+    private final SensorEventListener tiltListener = new SensorEventListener() {
+        @Override public void onSensorChanged(SensorEvent ev) { onTiltEvent(ev); }
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { }
+    };
+
+    private void tiltListen() {
+        if (tiltListening || !tiltSupported()) return;
+        tiltListening = tiltSm.registerListener(tiltListener, tiltSensor, SensorManager.SENSOR_DELAY_GAME);
+    }
+
+    private void tiltUnlisten() {
+        if (!tiltListening) return;
+        tiltListening = false;
+        try { tiltSm.unregisterListener(tiltListener); } catch (Exception ignored) { }
+    }
+
+    private void setTilt(boolean on) {
+        if (on && !tiltSupported()) {
+            toast("Máy không có cảm biến nghiêng.");
+            on = false;
+        }
+        tiltOn = on;
+        tiltCalSet = false;
+        try { prefs.edit().putBoolean("tilt", on).apply(); } catch (Exception ignored) { }
+        if (on) tiltListen();
+        else {
+            tiltUnlisten();
+            applyTiltDirs(false, false, false, false, 0f, 0f);
+        }
+        if (joinTiltBtn != null) joinTiltBtn.setText(tiltLabelText());
+        if (padTiltBtn != null) padTiltBtn.setText(tiltLabelText());
+    }
+
+    // Accelerometer -> screen-frame tilt -> the same 8-way direction bits
+    // the touch disc writes. The pose at enable time is the neutral pose;
+    // dead zone 0.12 g, full deflection 0.45 g (mirrors the web tilt).
+    // NOTE: the exact axis feel on a real device is the user check.
+    private void onTiltEvent(SensorEvent ev) {
+        if (!tiltOn || tiltTouchHold) return;
+        int rot = Surface.ROTATION_0;
+        try { rot = getWindowManager().getDefaultDisplay().getRotation(); } catch (Exception ignored) { }
+        float ax = ev.values[0] / 9.81f, ay = ev.values[1] / 9.81f;
+        float px, py;
+        if (rot == Surface.ROTATION_90) { px = -ay; py = -ax; }
+        else if (rot == Surface.ROTATION_180) { px = -ax; py = ay; }
+        else if (rot == Surface.ROTATION_270) { px = ay; py = ax; }
+        else { px = ax; py = -ay; }
+        if (!tiltCalSet || rot != tiltRotation) {
+            tiltP0x = px; tiltP0y = py; tiltRotation = rot; tiltCalSet = true;
+            return;
+        }
+        float sx = -(px - tiltP0x), sy = py - tiltP0y;
+        double mag = Math.hypot(sx, sy);
+        boolean u = false, d = false, l = false, r = false;
+        float kx = 0f, ky = 0f;
+        if (mag > 0.12) {
+            double frac = Math.min(1.0, (mag - 0.12) / 0.33);
+            double ang = Math.atan2(sy, sx);
+            double deg = Math.toDegrees(ang);
+            if (deg < 0) deg += 360;
+            int sec = (int) Math.round(deg / 45.0) % 8;
+            r = sec == 0 || sec == 1 || sec == 7;
+            d = sec == 1 || sec == 2 || sec == 3;
+            l = sec == 3 || sec == 4 || sec == 5;
+            u = sec == 5 || sec == 6 || sec == 7;
+            kx = (float) (Math.cos(ang) * frac);
+            ky = (float) (Math.sin(ang) * frac);
+        }
+        applyTiltDirs(u, d, l, r, kx, ky);
+    }
+
+    // Same write path as DiscPad.setDirs: padState, then onPadChanged, so
+    // the pendingEdge/queue logic sees tilt presses exactly like touches.
+    private void applyTiltDirs(boolean u, boolean d, boolean l, boolean r, float kfx, float kfy) {
+        DiscPad disc = tiltDisc;
+        if (disc != null) {
+            float rr = Math.min(disc.getWidth(), disc.getHeight()) / 2f;
+            if (rr > 0) {
+                disc.knobX = kfx * 0.45f * rr;
+                disc.knobY = kfy * 0.45f * rr;
+            }
+            disc.invalidate();
+        }
+        if (padState[B_U] == u && padState[B_D] == d && padState[B_L] == l && padState[B_R] == r) return;
+        padState[B_U] = u;
+        padState[B_D] = d;
+        padState[B_L] = l;
+        padState[B_R] = r;
+        onPadChanged();
+    }
+
+    private LinearLayout wrapPadCluster(LinearLayout padRow) {
+        LinearLayout col = col();
+        col.addView(padRow);
+        padTiltBtn = bigButton(tiltLabelText(), C_PANEL2, accent(), 15);
+        padTiltBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View vw) { setTilt(!tiltOn); }
+        });
+        col.addView(padTiltBtn, matchWrap(6));
+        return col;
+    }
+
+    // ---- in-app update: version source is apk-version.json at the repo
+    // root; the build workflow republishes it (and the GitHub Release it
+    // points at) on every build. See README.md. ----
+
+    private static final String VERSION_JSON_URL =
+        "https://raw.githubusercontent.com/emu2812/nay-party-android/main/apk-version.json";
+
+    private int installedVersionCode() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; }
+        catch (Exception e) { return -1; }
+    }
+
+    private String updateLabelText() {
+        if (remoteVersionCode > 0 && remoteVersionCode > installedVersionCode()) {
+            return "⬆ Có bản mới " + remoteVersionName;
+        }
+        return "⬆ Update — bản mới nhất";
+    }
+
+    private void refreshUpdateBtn() {
+        if (updBtn != null) updBtn.setText(updateLabelText());
+    }
+
+    private void checkUpdate(final boolean loud) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(VERSION_JSON_URL).openConnection();
+                    c.setConnectTimeout(4000);
+                    c.setReadTimeout(4000);
+                    c.setRequestProperty("Cache-Control", "no-cache");
+                    InputStream in = new BufferedInputStream(c.getInputStream());
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[2048];
+                    int n;
+                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                    in.close();
+                    JSONObject j = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
+                    remoteVersionCode = j.optInt("versionCode", -1);
+                    remoteVersionName = j.optString("versionName", "");
+                    remoteApkUrl = j.optString("url", "");
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            refreshUpdateBtn();
+                            if (loud) {
+                                if (remoteVersionCode > installedVersionCode()) {
+                                    toast("Có bản mới " + remoteVersionName + " — bấm Update lần nữa để tải.");
+                                } else {
+                                    toast("Đang là bản mới nhất.");
+                                }
+                            }
+                        }
+                    });
+                } catch (Exception e) {
+                    if (loud) runOnUiThread(new Runnable() {
+                        @Override public void run() { toast("Không kiểm tra được bản mới — thử lại sau."); }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void onUpdateTap() {
+        if (remoteVersionCode > 0 && remoteVersionCode > installedVersionCode()) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                boolean can = false;
+                try { can = getPackageManager().canRequestPackageInstalls(); } catch (Exception ignored) { }
+                if (!can) {
+                    toast("Cho phép cài ứng dụng từ nguồn này một lần, rồi bấm Update lại nhé.");
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName())));
+                    } catch (Exception ignored) { }
+                    return;
+                }
+            }
+            startApkDownload();
+        } else {
+            checkUpdate(true);
+        }
+    }
+
+    private void startApkDownload() {
+        if (remoteApkUrl == null || remoteApkUrl.length() == 0) { checkUpdate(true); return; }
+        try {
+            try {
+                java.io.File old = new java.io.File(
+                    getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "nay-party-controller.apk");
+                if (old.exists()) old.delete();
+            } catch (Exception ignored) { }
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(remoteApkUrl));
+            req.setTitle("Nảy Party — bản " + remoteVersionName);
+            req.setDescription("Đang tải bản cập nhật Nảy Party…");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "nay-party-controller.apk");
+            updateDownloadId = dm.enqueue(req);
+            toast("Đang tải bản mới… tải xong app sẽ mở màn hình cài đặt.");
+        } catch (Exception e) {
+            toast("Không tải được bản mới — thử lại sau.");
+        }
+    }
+
+    private void installDownloadedApk() {
+        try {
+            Uri uri = Uri.parse("content://com.nayparty.controller.apk/nay-party-controller.apk");
+            Intent it = new Intent(Intent.ACTION_VIEW);
+            it.setDataAndType(uri, "application/vnd.android.package-archive");
+            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(it);
+        } catch (Exception e) {
+            toast("Không mở được trình cài đặt.");
+        }
+    }
+
     // ======================= join screen =======================
 
     private void showJoin(String message) {
@@ -2098,6 +2381,18 @@ public class MainActivity extends Activity {
                 hideKeyboard();
                 doJoin(code, name, status, joinBtn);
             }
+        });
+
+        joinTiltBtn = bigButton(tiltLabelText(), C_PANEL2, accent(), 16);
+        col.addView(joinTiltBtn, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(52), 14));
+        joinTiltBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View vw) { setTilt(!tiltOn); }
+        });
+
+        updBtn = bigButton(updateLabelText(), C_PANEL2, accent(), 16);
+        col.addView(updBtn, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(52), 10));
+        updBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View vw) { onUpdateTap(); }
         });
 
         TextView hint = centerText("Mở phòng trên TV / máy tính trước, rồi nhập mã ở đây.\nMàn hình lớn chọn game, điện thoại này là tay cầm.", 14, C_MUTED, false);
@@ -3007,6 +3302,7 @@ public class MainActivity extends Activity {
         DiscPad(HashSet<String> dimDirs) {
             super(MainActivity.this);
             this.dim = dimDirs;
+            tiltDisc = this;
             setFocusable(false);
             ringPaint.setStyle(Paint.Style.STROKE);
             ringPaint.setColor(Color.parseColor("#6DB6F2"));
@@ -3092,6 +3388,7 @@ public class MainActivity extends Activity {
             if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
                 if (activePointer < 0) {
                     if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                    tiltTouchHold = true;
                     activePointer = ev.getPointerId(ev.getActionIndex());
                     applyTouch(ev, ev.getActionIndex());
                 }
@@ -3107,6 +3404,7 @@ public class MainActivity extends Activity {
             if (a == MotionEvent.ACTION_POINTER_UP) {
                 if (ev.getPointerId(ev.getActionIndex()) == activePointer) {
                     activePointer = -1;
+                    tiltTouchHold = false;
                     knobX = 0f; knobY = 0f;
                     setDirs(false, false, false, false);
                     invalidate();
@@ -3115,6 +3413,7 @@ public class MainActivity extends Activity {
             }
             if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                 activePointer = -1;
+                tiltTouchHold = false;
                 knobX = 0f; knobY = 0f;
                 setDirs(false, false, false, false);
                 invalidate();
@@ -3163,6 +3462,7 @@ public class MainActivity extends Activity {
         @Override
         protected void onDetachedFromWindow() {
             activePointer = -1;
+            if (tiltDisc == this) tiltDisc = null;
             setDirs(false, false, false, false);
             super.onDetachedFromWindow();
         }
@@ -3485,7 +3785,7 @@ public class MainActivity extends Activity {
             }
             padRow.addView(buildDiamond(dg, vBit, vLabel, vBase, vGlow),
                 new LinearLayout.LayoutParams(dg.w, dg.h));
-            return padRow;
+            return wrapPadCluster(padRow);
         }
         PadGeom pg = computePadGeom();
         padRow.addView(disc, new LinearLayout.LayoutParams(pg.disc, pg.disc));
@@ -3498,7 +3798,7 @@ public class MainActivity extends Activity {
             padRow.addView(gap, new LinearLayout.LayoutParams(pg.midGap, 1));
         }
         if (n > 0) padRow.addView(buildAbColumn(pg, vBit, vLabel, vBase, vGlow, abSp));
-        return padRow;
+        return wrapPadCluster(padRow);
     }
 
     /** The roomy 1-2 button column: first button top (staggered in

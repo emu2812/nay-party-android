@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.nayparty.controller"
-    android:versionCode="18"
-    android:versionName="2.7">
+    android:versionCode="19"
+    android:versionName="2.8">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -10,6 +10,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- v2.8 in-app updater: lets the app open the system installer for
+         the update APK it downloaded itself. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="Nảy Party — Tay cầm"
@@ -27,5 +30,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Serves the downloaded update APK to the system installer. -->
+        <provider
+            android:name=".ApkFileProvider"
+            android:authorities="com.nayparty.controller.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

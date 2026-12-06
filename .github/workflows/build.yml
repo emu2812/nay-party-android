@@ -8,6 +8,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # contents: write lets the publish step create the GitHub Release and
+    # commit apk-version.json back to the repo.
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,16 +53,34 @@ jobs:
           (cd build/dex && zip -q ../app-unsigned.apk classes.dex)
           "$BTBIN/zipalign" -f -p 4 build/app-unsigned.apk build/app-aligned.apk
 
-          # 5) Sign with a generated debug key
-          keytool -genkeypair -keystore build/debug.keystore \
-            -storepass android -keypass android \
-            -alias androiddebugkey -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=Android Debug,O=Android,C=US" -noprompt
-          "$BTBIN/apksigner" sign \
-            --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android \
-            --out dist/nay-party-controller.apk build/app-aligned.apk
+          # 5) Sign. STABLE KEY (v2.8+): when the KEYSTORE_B64 /
+          # KEYSTORE_PASS repo secrets exist, sign with the permanent
+          # keystore (alias nayparty) so every release installs OVER the
+          # previous one. Only when the secrets are missing do we fall
+          # back to an ephemeral debug key (breaks in-place updates).
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${KEYSTORE_PASS:-}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > build/stable.keystore
+            "$BTBIN/apksigner" sign \
+              --ks build/stable.keystore --ks-pass env:KEYSTORE_PASS \
+              --ks-key-alias nayparty --key-pass env:KEYSTORE_PASS \
+              --out dist/nay-party-controller.apk build/app-aligned.apk
+            rm -f build/stable.keystore
+          else
+            echo "WARNING: signing secrets missing - ephemeral debug key (updates will NOT install in place)"
+            keytool -genkeypair -keystore build/debug.keystore \
+              -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US" -noprompt
+            "$BTBIN/apksigner" sign \
+              --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android \
+              --out dist/nay-party-controller.apk build/app-aligned.apk
+          fi
           "$BTBIN/apksigner" verify --verbose dist/nay-party-controller.apk
+          "$BTBIN/apksigner" verify --print-certs dist/nay-party-controller.apk | grep -i "SHA-256" || true
           ls -la dist
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -66,3 +88,33 @@ jobs:
           name: nay-party-controller-apk
           path: dist/*.apk
           if-no-files-found: error
+
+      # Publish plumbing for the in-app updater: the APK goes onto the
+      # GitHub Release for its version tag, and apk-version.json at the
+      # repo root is rewritten to point at that release asset and
+      # committed back ([skip ci] stops a rebuild loop). The app fetches
+      # apk-version.json from raw.githubusercontent.com on launch.
+      - name: Publish release + apk-version.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VC="$(grep -o 'android:versionCode="[0-9]*"' AndroidManifest.xml | grep -o '[0-9]*' | head -n 1)"
+          VN="$(grep -o 'android:versionName="[^"]*"' AndroidManifest.xml | head -n 1 | sed 's/.*="//; s/"$//')"
+          TAG="v$VN"
+          URL="https://github.com/${{ github.repository }}/releases/download/$TAG/nay-party-controller.apk"
+          echo "Publishing $TAG (versionCode $VC) -> $URL"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "Nay Party Controller $TAG" \
+              --notes "APK tay cam Nay Party $TAG - cai de len ban cu (tu v2.8 tro di khong can go app)."
+          gh release upload "$TAG" dist/nay-party-controller.apk --clobber
+          printf '{"versionCode": %s, "versionName": "%s", "url": "%s"}\n' "$VC" "$VN" "$URL" > apk-version.json
+          cat apk-version.json
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add apk-version.json
+          if git commit -m "apk-version.json: $TAG [skip ci]"; then
+            git push
+          else
+            echo "apk-version.json unchanged - nothing to commit"
+          fi
